@@ -1,0 +1,51 @@
+name: Mirror zizhujy.fly.dev → GitHub Pages
+
+on:
+  schedule:
+    # Weekly: every Sunday at 03:17 UTC (avoids the :00 thundering herd)
+    - cron: '17 3 * * 0'
+  workflow_dispatch: # Manual trigger for ad-hoc re-mirrors
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write # required by actions/deploy-pages (OIDC)
+
+# Serialize mirror runs so concurrent builds can't overwrite each other
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror site with wget
+        run: |
+          mkdir -p public
+          wget \
+            -T 8 -t 2 \
+            -mkxKE \
+            -e robots=off \
+            --wait=1 --random-wait \
+            --user-agent="Mozilla/5.0 (compatible; zizhujy-mirror/1.0; +https://zizhuhy.js.org)" \
+            -P public \
+            https://zizhujy.fly.dev
+
+      - name: Add CNAME for custom domain
+        run: echo "zizhuhy.js.org" > public/CNAME
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        environment:
+          name: github-pages
+          url: ${{ steps.deployment.outputs.page_url }}
