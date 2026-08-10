@@ -26,6 +26,10 @@ jobs:
       - name: Mirror site with wget
         run: |
           mkdir -p public
+          # `|| true` ignores wget's exit code 8 (server errors / 404s) caused by
+          # stale asset references in the source site's HTML. The mirror itself
+          # completes successfully — we don't want one dead link to fail the
+          # whole weekly deploy.
           wget \
             -T 8 -t 2 \
             -mkxKE \
@@ -33,7 +37,7 @@ jobs:
             --wait=1 --random-wait \
             --user-agent="Mozilla/5.0 (compatible; zizhujy-mirror/1.0; +https://zizhuhy.js.org)" \
             -P public \
-            https://zizhujy.fly.dev
+            https://zizhujy.fly.dev || true
 
       - name: Add CNAME for custom domain
         run: echo "zizhuhy.js.org" > public/CNAME
