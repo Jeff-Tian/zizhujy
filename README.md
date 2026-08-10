@@ -12,8 +12,11 @@ So later I stopped my server and moved it to app harbor (http://zizhujy.apphb.co
 
 App harbor is great, but the pain is the free plan can't scale, and it's very slow. But actually the main feature of it is totally static in pure JavaScript, so now I mirrored it and host it as a static site.
 
-## How to mirror
+## How the mirror is built
 
-```shell
-wget -T 8 -t 2 -mkxKE -e robots=off http://zizhujy.apphb.com
-```
+This repo hosts only configuration. The actual site is mirrored weekly from
+<https://zizhujy.fly.dev> by the workflow in
+[`.github/workflows/mirror.yml`](.github/workflows/mirror.yml), which uses
+`wget -mkxKE -e robots=off --wait=1 --random-wait` and deploys to GitHub Pages
+via the official `actions/deploy-pages` action. Trigger it manually from the
+Actions tab when you need an out-of-band refresh.
