@@ -31,13 +31,25 @@ jobs:
           # completes successfully — we don't want one dead link to fail the
           # whole weekly deploy.
           wget \
-            -T 8 -t 2 \
-            -mkxKE \
-            -e robots=off \
-            --wait=1 --random-wait \
+            --mirror \
+            --convert-links \
+            --adjust-extension \
+            --backup-converted \
+            --no-host-directories \
+            --timeout=8 \
+            --tries=2 \
+            --execute robots=off \
+            --wait=1 \
+            --random-wait \
             --user-agent="Mozilla/5.0 (compatible; zizhujy-mirror/1.0; +https://zizhujy.js.org)" \
-            -P public \
-            https://zizhujy.fly.dev || true
+            --directory-prefix=public \
+            https://zizhujy.fly.dev/ || true
+
+          echo "=== public root ==="
+          ls -la public
+
+          echo "=== index.html ==="
+          find public -maxdepth 1 -name 'index.html' -print
 
       - name: Add CNAME for custom domain
         run: echo "zizhujy.js.org" > public/CNAME
