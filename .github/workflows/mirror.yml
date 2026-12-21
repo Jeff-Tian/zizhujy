@@ -2,9 +2,10 @@ name: Mirror zizhujy.fly.dev → GitHub Pages
 
 on:
   schedule:
-    # Weekly: every Sunday at 03:17 UTC (avoids the :00 thundering herd)
-    - cron: '17 3 * * 0'
-  workflow_dispatch: # Manual trigger for ad-hoc re-mirrors
+    # Hourly self-check: compares the source homepage fingerprint with the one
+    # published last time and only crawls when it changed. No cross-repo token.
+    - cron: '17 * * * *'
+  workflow_dispatch: # Manual refresh; always crawls, ignores the fingerprint
 
 permissions:
   contents: read
@@ -23,41 +24,75 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Wake the source site
+        # fly.toml keeps min_machines_running = 0, so the first request has to
+        # cold-boot the machine (10-30s). Requests before that return 503s and
+        # wget would happily mirror the error pages.
+        run: |
+          curl -fsS --retry 10 --retry-delay 5 --retry-all-errors --max-time 60 \
+            https://zizhujy.fly.dev/health > /dev/null
+
+      - name: Compare fingerprints
+        id: change
+        run: |
+          src=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 60 \
+            https://zizhujy.fly.dev/ | sha256sum | cut -d' ' -f1)
+          # Missing on the very first run.
+          pub=$(curl -fsS --max-time 30 https://zizhujy.js.org/source.sha256 || true)
+          echo "source=$src published=${pub:-<none>}"
+          echo "source=$src" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$src" != "$pub" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Mirror site with wget
+        if: steps.change.outputs.changed == 'true'
         run: |
           mkdir -p public
-          # `|| true` ignores wget's exit code 8 (server errors / 404s) caused by
-          # stale asset references in the source site's HTML. The mirror itself
-          # completes successfully — we don't want one dead link to fail the
-          # whole weekly deploy.
+          rc=0
           wget \
             --mirror \
             --convert-links \
             --adjust-extension \
             --backup-converted \
             --no-host-directories \
-            --timeout=8 \
-            --tries=2 \
+            --timeout=30 \
+            --tries=3 \
             --execute robots=off \
             --wait=1 \
             --random-wait \
             --user-agent="Mozilla/5.0 (compatible; zizhujy-mirror/1.0; +https://zizhujy.js.org)" \
             --directory-prefix=public \
-            https://zizhujy.fly.dev/ || true
+            https://zizhujy.fly.dev/ || rc=$?
 
+          # Exit code 8 = some URLs returned 404; the source HTML still links to
+          # stale assets, and one dead link must not fail the whole mirror.
+          # Anything else (DNS, timeouts, 5xx) is a real failure.
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ]; then
+            echo "::error::wget failed with exit code $rc"
+            exit "$rc"
+          fi
+
+          # Never publish an empty mirror: a half-crawled run would otherwise
+          # replace the working site with a blank page.
+          test -s public/index.html
+          test "$(wc -c < public/index.html)" -gt 1000
+
+          # Remember what we mirrored so the next hourly run can skip the crawl.
+          echo "$SOURCE_SHA" > public/source.sha256
           echo "=== public root ==="
           ls -la public
-
-          echo "=== index.html ==="
-          find public -maxdepth 1 -name 'index.html' -print
-
-      - name: Add CNAME for custom domain
-        run: echo "zizhujy.js.org" > public/CNAME
+        env:
+          SOURCE_SHA: ${{ steps.change.outputs.source }}
 
       - name: Setup Pages
+        if: steps.change.outputs.changed == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
+        if: steps.change.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           name: zizhujy-pages
@@ -65,6 +100,7 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.change.outputs.changed == 'true'
         uses: actions/deploy-pages@v4
         with:
           artifact_name: zizhujy-pages

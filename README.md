@@ -14,9 +14,18 @@ App harbor is great, but the pain is the free plan can't scale, and it's very sl
 
 ## How the mirror is built
 
-This repo hosts only configuration. The actual site is mirrored weekly from
+This repo hosts only configuration. The actual site is mirrored from
 <https://zizhujy.fly.dev> by the workflow in
 [`.github/workflows/mirror.yml`](.github/workflows/mirror.yml), which uses
 `wget -mkxKE -e robots=off --wait=1 --random-wait` and deploys to GitHub Pages
-via the official `actions/deploy-pages` action. Trigger it manually from the
-Actions tab when you need an out-of-band refresh.
+via the official `actions/deploy-pages` action.
+
+It runs on an hourly cron that first compares a fingerprint of the live homepage
+with the `source.sha256` published by the previous run, and only crawls when they
+differ — the source repo never calls into this one, so no token is involved.
+Trigger it manually from the Actions tab to force a refresh (the fingerprint is
+ignored then).
+
+GitHub Pages must stay enabled for the `zizhujy.js.org` custom domain: this
+repo has to remain **public** (Pages on private repos needs a paid plan), or the
+domain silently starts returning GitHub's "Site not found" 404.
