@@ -177,6 +177,25 @@ jobs:
           name: zizhujy-pages
           path: public
 
+      - name: Wait for the artifact to be queryable
+        # deploy-pages@v4 queries the artifacts API immediately after upload, but
+        # the entry can lag a second or two — run 50794175236 hit exactly that
+        # race ("Found 0 artifact(s)" though the artifact existed). Poll first.
+        if: steps.change.outputs.changed == 'true'
+        run: |
+          api="${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?per_page=100"
+          for i in $(seq 1 20); do
+            if curl -fsS -H "Authorization: Bearer ${{ github.token }}" \
+                 -H "Accept: application/vnd.github+json" "$api" \
+               | jq -e '.artifacts[]? | select(.name == "zizhujy-pages")' > /dev/null; then
+              echo "artifact visible after $i check(s)"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::artifact zizhujy-pages not visible after 60s"
+          exit 1
+
       - name: Deploy to GitHub Pages
         id: deployment
         if: steps.change.outputs.changed == 'true'
