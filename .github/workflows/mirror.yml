@@ -20,7 +20,7 @@ concurrency:
 # Bump when the crawl itself changes, so the fix re-mirrors itself instead of
 # waiting for the site to change.
 env:
-  MIRROR_VERSION: '2'
+  MIRROR_VERSION: '3'
 
 jobs:
   build:
@@ -96,6 +96,75 @@ jobs:
           ls -la public
         env:
           SOURCE_SHA: ${{ steps.change.outputs.source }}
+
+      - name: Backfill JS-referenced assets
+        # wget only sees URLs in HTML attributes. Scripts loaded dynamically from
+        # JS strings (requireLite path lists in main.js/GraphWorld, json2.js) 404
+        # on Pages while working on fly.dev — e.g. the excanvas.min.js 404 that
+        # stalled /FunctionGrapher. Scan the crawled files for quoted asset refs,
+        # resolve them like the browser does, and fetch what is missing.
+        if: steps.change.outputs.changed == 'true'
+        run: |
+          python3 - <<'PYEOF'
+          import os, re, subprocess
+
+          SITE, BASE = 'public/', 'https://zizhujy.fly.dev'
+          EXT = r'(?:js|mjs|css|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot|swf)'
+          REF = re.compile(r'[\'"]((?:/|\./|\.\./*)[^\'"%?]*\.' + EXT + r')(?:[\'"])')
+          ASSET = re.compile(r'\.(' + EXT + r')$')
+
+          fetched, http404, netfail, seen = [], [], [], set()
+          for _ in range(3):
+              new = []
+              for root, _, files in os.walk(SITE):
+                  for fn in files:
+                      if not fn.endswith(('.html', '.js', '.css')):
+                          continue
+                      fpath = os.path.join(root, fn)
+                      rel_dir = os.path.dirname(os.path.relpath(fpath, SITE))
+                      text = open(fpath, encoding='utf-8', errors='replace').read()
+                      for ref in REF.findall(text):
+                          cands = [ref.lstrip('/')] if ref.startswith('/') else [
+                              os.path.normpath(os.path.join(rel_dir, ref)),
+                              ref.lstrip('./')]
+                          for c in cands:
+                              # A JS ref like "../Content/x" from a nested dir can
+                              # normpath outside the mirror root; clamp it to
+                              # site-root-relative so we never write outside public/.
+                              while c.startswith('..'):
+                                  c = re.sub(r'^\.\.(/|$)', '', c)
+                              if c in seen or not ASSET.search(c):
+                                  continue
+                              dest = os.path.join(SITE, c)
+                              if os.path.exists(dest):
+                                  continue
+                              seen.add(c)
+                              os.makedirs(os.path.dirname(dest), exist_ok=True)
+                              url = f'{BASE}/{c}'
+                              for attempt in range(3):
+                                  r = subprocess.run(['curl', '-fsS', '--max-time', '60',
+                                                      '-o', dest, url], capture_output=True)
+                                  if r.returncode == 0:
+                                      fetched.append(c); new.append(c); break
+                                  if r.returncode == 22:  # HTTP >= 400
+                                      http404.append(c)
+                                      if os.path.exists(dest): os.remove(dest)
+                                      break
+                              else:
+                                  netfail.append(c)
+                                  if os.path.exists(dest): os.remove(dest)
+                                  print(f'::warning::network error fetching {url} (rc={r.returncode})')
+              if not new:
+                  break
+
+          print(f'backfilled {len(fetched)} assets:')
+          for p in fetched: print('  +', p)
+          print(f'absent on source (safe to ignore): {len(http404)}')
+          for p in sorted(set(http404)): print('  =', p)
+          if netfail:
+              print(f'::error::network failures, next hourly run will retry: {len(netfail)}')
+              for p in sorted(set(netfail)): print('  !', p)
+          PYEOF
 
       - name: Setup Pages
         if: steps.change.outputs.changed == 'true'
