@@ -17,6 +17,11 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Bump when the crawl itself changes, so the fix re-mirrors itself instead of
+# waiting for the site to change.
+env:
+  MIRROR_VERSION: '2'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,9 +44,11 @@ jobs:
             https://zizhujy.fly.dev/ | sha256sum | cut -d' ' -f1)
           # Missing on the very first run.
           pub=$(curl -fsS --max-time 30 https://zizhujy.js.org/source.sha256 || true)
-          echo "source=$src published=${pub:-<none>}"
+          pubver=$(curl -fsS --max-time 30 https://zizhujy.js.org/mirror-version || true)
+          echo "source=$src published=${pub:-<none>} version=$MIRROR_VERSION/${pubver:-<none>}"
           echo "source=$src" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$src" != "$pub" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] \
+            || [ "$src" != "$pub" ] || [ "$pubver" != "$MIRROR_VERSION" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -52,11 +59,13 @@ jobs:
         run: |
           mkdir -p public
           rc=0
+          # No --convert-links: the site's own references are root-relative
+          # (/FunctionGrapher, /Content/...) so they work unchanged on Pages, while
+          # conversion mangled inline JSON resource blobs that embed href="#" in
+          # escaped strings, breaking every script on the page.
           wget \
             --mirror \
-            --convert-links \
             --adjust-extension \
-            --backup-converted \
             --no-host-directories \
             --timeout=30 \
             --tries=3 \
@@ -82,6 +91,7 @@ jobs:
 
           # Remember what we mirrored so the next hourly run can skip the crawl.
           echo "$SOURCE_SHA" > public/source.sha256
+          echo "$MIRROR_VERSION" > public/mirror-version
           echo "=== public root ==="
           ls -la public
         env:
